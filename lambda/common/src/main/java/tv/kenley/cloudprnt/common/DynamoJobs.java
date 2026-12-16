@@ -108,11 +108,13 @@ public final class DynamoJobs implements Jobs {
       boolean fetched,
       Instant now) {
     List<String> sets = new ArrayList<>(List.of("#state = :to", "updatedAt = :now"));
+    Map<String, String> names = new HashMap<>(Map.of("#state", "state", "#queue", "queue"));
     Map<String, AttributeValue> values = new HashMap<>();
     values.put(":to", str(to.name()));
     values.put(":now", millis(now));
     if (result != null) {
       sets.add("#result = :result");
+      names.put("#result", "result");
       values.put(":result", str(result));
     }
     String update;
@@ -143,8 +145,7 @@ public final class DynamoJobs implements Jobs {
                       .key(key(mac, jobId))
                       .updateExpression(expression)
                       .conditionExpression(condition)
-                      .expressionAttributeNames(
-                          Map.of("#state", "state", "#result", "result", "#queue", "queue"))
+                      .expressionAttributeNames(names)
                       .expressionAttributeValues(values)
                       .returnValues(ReturnValue.ALL_NEW))
               .attributes();

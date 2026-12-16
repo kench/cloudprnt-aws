@@ -48,6 +48,10 @@ export class CloudPrntStack extends Stack {
       description: 'The base URL of the print-job API (/v1/printers)',
       value: this.service.api.apiEndpoint,
     });
+    new CfnOutput(this, 'MqttHost', {
+      description: "The IoT Core endpoint printers' MQTT connections go to",
+      value: this.service.mqtt.host,
+    });
     new CfnOutput(this, 'JobApiPolicyArn', {
       description: 'Attach to roles that call the print-job API',
       value: this.service.jobApiPolicy.managedPolicyArn,

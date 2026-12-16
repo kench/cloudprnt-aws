@@ -16,23 +16,28 @@ import tv.kenley.cloudprnt.protocol.model.ConfirmJobInput;
 import tv.kenley.cloudprnt.protocol.model.ConfirmJobOutput;
 import tv.kenley.cloudprnt.protocol.model.GetJobInput;
 import tv.kenley.cloudprnt.protocol.model.GetJobOutput;
+import tv.kenley.cloudprnt.protocol.model.GetServerSettingInput;
 import tv.kenley.cloudprnt.protocol.model.InternalError;
 import tv.kenley.cloudprnt.protocol.model.PollInput;
 import tv.kenley.cloudprnt.protocol.model.Unauthorized;
 
 /**
  * The CloudPRNT endpoint, {@code /cloudprnt}: {@code POST} polls, {@code GET} fetches a job and
- * {@code DELETE} confirms it. Every request must carry the printer's HTTP Basic credentials, and
- * writes one log line.
+ * {@code DELETE} confirms it. {@code GET /cloudprnt-setting.json} gives the server's settings.
+ * Every request must carry the printer's HTTP Basic credentials, and writes one log line.
  */
 final class PrinterApi {
   static final String PATH = "/cloudprnt";
+
+  /** Where printers ask for the server's settings: next to {@link #PATH}. */
+  static final String SETTING_PATH = "/cloudprnt-setting.json";
 
   private static final Map<String, String> CHALLENGE =
       Map.of("WWW-Authenticate", "Basic realm=\"CloudPRNT\"");
 
   private final Printers printers;
   private final CloudPrntService service;
+  private final ServerSettings settings;
   private final Consumer<String> log;
   private final Consumer<String> errorLog;
 
@@ -41,8 +46,18 @@ final class PrinterApi {
       CloudPrntService service,
       Consumer<String> log,
       Consumer<String> errorLog) {
+    this(printers, service, new ServerSettings(Optional.empty()), log, errorLog);
+  }
+
+  PrinterApi(
+      Printers printers,
+      CloudPrntService service,
+      ServerSettings settings,
+      Consumer<String> log,
+      Consumer<String> errorLog) {
     this.printers = printers;
     this.service = service;
+    this.settings = settings;
     this.log = log;
     this.errorLog = errorLog;
   }
@@ -67,6 +82,7 @@ final class PrinterApi {
           switch (operation) {
             case "Poll" -> poll(printer, request, outcome);
             case "GetJob" -> getJob(printer, request, outcome);
+            case "GetServerSetting" -> serverSetting(printer, request, line, outcome);
             default -> confirm(printer, request, outcome);
           };
     } catch (Unauthorized e) {
@@ -86,6 +102,9 @@ final class PrinterApi {
 
   /** The operation for the request's method, or {@code null} if it isn't one. */
   private static String operation(HttpRequest request) {
+    if (SETTING_PATH.equals(request.path())) {
+      return "GET".equals(request.method()) ? "GetServerSetting" : null;
+    }
     if (!PATH.equals(request.path())) {
       return null;
     }
@@ -115,6 +134,25 @@ final class PrinterApi {
     output.getContent().duplicate().get(body);
     return new HttpResponse(
         200, Map.of("Content-Type", output.getContentType(), "Cache-Control", "no-store"), body);
+  }
+
+  private HttpResponse serverSetting(
+      PrinterRecord printer, HttpRequest request, LogLine line, Outcome outcome) {
+    Map<String, String> query = request.query();
+    GetServerSettingInput input =
+        Json.bind(
+            GetServerSettingInput.builder(),
+            b ->
+                b.mac(query.get("mac"))
+                    .replacedPath(query.get("replaced_path"))
+                    .uid(query.get("uid")));
+    requireSame(printer, input.getMac());
+    // What the printer can do: MQTT needs firmware that sends "HTTP,MQTT" here.
+    line.put("supportProtocols", request.header("X-Star-Support-Protocols").orElse(null))
+        .put("userAgent", request.header("User-Agent").orElse(null));
+    HttpResponse response = Json.ok(200, settings.forPrinter(printer.mac()));
+    outcome.result("mqtt");
+    return response;
   }
 
   private HttpResponse confirm(PrinterRecord printer, HttpRequest request, Outcome outcome) {

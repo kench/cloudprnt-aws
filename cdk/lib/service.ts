@@ -1,6 +1,7 @@
 /**
  * @fileoverview The two Lambdas behind one HTTP API: the CloudPRNT endpoint
- * that printers poll, and the print-job API for applications.
+ * that printers poll, and the print-job API for applications. With MQTT, the
+ * job API also tells printers to poll through IoT Core.
  */
 
 import {Duration, Stack} from 'aws-cdk-lib';
@@ -18,6 +19,12 @@ import type {Code} from 'aws-cdk-lib/aws-lambda';
 import {LogGroup, RetentionDays} from 'aws-cdk-lib/aws-logs';
 import {Construct} from 'constructs';
 
+import {
+  IOT_ARN_PREFIX,
+  IOT_AUTHORIZER_NAME,
+  Mqtt,
+  REQUEST_POST_TOPICS,
+} from './mqtt';
 import {QUEUE_INDEX} from './storage';
 import type {Storage} from './storage';
 
@@ -31,6 +38,9 @@ export const JOB_API_HANDLER =
 
 /** The path printers poll. */
 export const CLOUDPRNT_PATH = '/cloudprnt';
+
+/** Where printers ask for the server's settings: next to the path they poll. */
+export const SETTING_PATH = '/cloudprnt-setting.json';
 
 /** Stage throttling: enough for a few hundred printers polling every 5 s. */
 export const THROTTLE_RATE_PER_SECOND = 100;
@@ -73,13 +83,22 @@ export class Service extends Construct {
   /** Allows calling every job API route; attach it to your applications' roles. */
   readonly jobApiPolicy: ManagedPolicy;
 
+  /** The IoT Core authorizer and endpoint. */
+  readonly mqtt: Mqtt;
+
   constructor(scope: Construct, id: string, props: ServiceProps) {
     super(scope, id);
     const {printers, jobs, content} = props.storage;
+    this.mqtt = new Mqtt(this, 'Mqtt', {
+      printers,
+      code: props.printerApiCode,
+    });
     const environment = {
       PRINTERS_TABLE: printers.tableName,
       JOBS_TABLE: jobs.tableName,
       CONTENT_BUCKET: content.bucketName,
+      MQTT_HOST: this.mqtt.host,
+      MQTT_AUTHORIZER: IOT_AUTHORIZER_NAME,
       // Faster cold starts for short request handlers.
       JAVA_TOOL_OPTIONS: '-XX:+TieredCompilation -XX:TieredStopAtLevel=1',
     };
@@ -167,6 +186,13 @@ export class Service extends Construct {
     this.jobApi.addToRolePolicy(
       new PolicyStatement({actions: ['s3:PutObject'], resources: [jobsKeys]}),
     );
+    // It tells printers to poll, and nothing else.
+    this.jobApi.addToRolePolicy(
+      new PolicyStatement({
+        actions: ['iot:Publish'],
+        resources: [`${IOT_ARN_PREFIX}:${REQUEST_POST_TOPICS}`],
+      }),
+    );
 
     this.api = new HttpApi(this, 'Api', {
       apiName: 'cloudprnt',
@@ -189,6 +215,14 @@ export class Service extends Construct {
       methods: [HttpMethod.POST, HttpMethod.GET, HttpMethod.DELETE],
       integration: new HttpLambdaIntegration(
         'PrinterIntegration',
+        this.printerApi,
+      ),
+    });
+    this.api.addRoutes({
+      path: SETTING_PATH,
+      methods: [HttpMethod.GET],
+      integration: new HttpLambdaIntegration(
+        'PrinterSettingIntegration',
         this.printerApi,
       ),
     });

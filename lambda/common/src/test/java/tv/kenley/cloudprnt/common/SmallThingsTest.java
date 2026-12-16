@@ -87,4 +87,22 @@ final class SmallThingsTest {
             () -> Settings.from(Map.of("PRINTERS_TABLE", "p", "JOBS_TABLE", " ")));
     assertEquals("JOBS_TABLE must be set", e.getMessage());
   }
+
+  @Test
+  void mqttNamesPrintersWithoutColons() {
+    String mac = "00:11:62:12:34:56";
+    assertEquals("001162123456", Mqtt.id(mac));
+    assertEquals("star/cloudprnt/to-device/001162123456", Mqtt.toDevice(mac));
+    assertEquals("star/cloudprnt/to-server/001162123456", Mqtt.toServer(mac));
+    assertEquals("star/cloudprnt/to-device/001162123456/request-post", Mqtt.requestPostTopic(mac));
+  }
+
+  @Test
+  void mqttSettingsComeFromTheEnvironment() {
+    assertEquals(
+        java.util.Optional.of(new Mqtt("h.example", "CloudPrnt")),
+        Mqtt.from(Map.of("MQTT_HOST", "h.example", "MQTT_AUTHORIZER", "CloudPrnt")));
+    assertEquals(java.util.Optional.empty(), Mqtt.from(Map.of()));
+    assertEquals(java.util.Optional.empty(), Mqtt.from(Map.of("MQTT_HOST", " ")));
+  }
 }

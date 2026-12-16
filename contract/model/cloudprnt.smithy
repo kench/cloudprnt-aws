@@ -8,6 +8,12 @@ use smithy.test#httpResponseTests
 
 /// Star CloudPRNT over HTTP. The printer polls with a JSON status, fetches a job when one is ready,
 /// then confirms it. JSON fields keep Star's names.
+///
+/// With CloudPRNT Version MQTT in Trigger POST mode, the printer also asks for the server's
+/// settings at start-up and connects to the MQTT broker they name. When a job is submitted, the
+/// server publishes `{"title": "request-post"}` to `star/cloudprnt/to-device/{mac}/request-post`
+/// (the MAC address in lower case without colons), and the printer polls at once. Jobs are still
+/// fetched and confirmed over HTTP.
 @protocolDefinition
 @trait(selector: "service")
 structure cloudPrntHttp {}
@@ -21,6 +27,7 @@ service CloudPrnt {
         Poll
         GetJob
         ConfirmJob
+        GetServerSetting
     ]
     errors: [
         Unauthorized
@@ -199,6 +206,153 @@ operation ConfirmJob {
     }
 
     output := {}
+}
+
+/// The server's CloudPRNT settings. The printer asks for them at
+/// `cloudprnt-setting.json` next to its CloudPRNT URL; it sends its credentials after a 401. A 404
+/// tells it to use CloudPRNT over HTTP only.
+@readonly
+@http(method: "GET", uri: "/cloudprnt-setting.json", code: 200)
+@httpResponseTests([
+    {
+        id: "ServerSettingTriggerPost"
+        protocol: cloudPrntHttp
+        code: 200
+        headers: { "Content-Type": "application/json" }
+        body: """
+            {"title": "star_cloudprnt_server_setting", "version": "1.0.0", "serverSupportProtocol": ["HTTP", "MQTT"], "settingForMQTT": {"useTriggerPOST": true, "pollingTimeSec": 60, "mqttConnectionSetting": {"hostName": "abc123-ats.iot.us-west-2.amazonaws.com", "portNumber": 443, "useTls": true, "deviceSubscribeTopicName": "star/cloudprnt/to-device/001162123456", "devicePublishTopicName": "star/cloudprnt/to-server/001162123456", "authenticationSetting": {"clientId": "001162123456", "username": "001162123456?x-amz-customauthorizer-name=CloudPrnt", "password": "{PASSWORD}"}, "tlsSetting": {"alpn": ["mqtt"]}}}}"""
+        bodyMediaType: "application/json"
+        params: {
+            title: "star_cloudprnt_server_setting"
+            version: "1.0.0"
+            serverSupportProtocol: ["HTTP", "MQTT"]
+            settingForMQTT: {
+                useTriggerPOST: true
+                pollingTimeSec: 60
+                mqttConnectionSetting: {
+                    hostName: "abc123-ats.iot.us-west-2.amazonaws.com"
+                    portNumber: 443
+                    useTls: true
+                    deviceSubscribeTopicName: "star/cloudprnt/to-device/001162123456"
+                    devicePublishTopicName: "star/cloudprnt/to-server/001162123456"
+                    authenticationSetting: {
+                        clientId: "001162123456"
+                        username: "001162123456?x-amz-customauthorizer-name=CloudPrnt"
+                        password: "{PASSWORD}"
+                    }
+                    tlsSetting: { alpn: ["mqtt"] }
+                }
+            }
+        }
+    }
+])
+operation GetServerSetting {
+    input := {
+        @required
+        @httpQuery("mac")
+        mac: MacAddress
+
+        /// The last part of the printer's CloudPRNT URL, which this request replaced.
+        @httpQuery("replaced_path")
+        replacedPath: String
+
+        /// The ID the server set, if any.
+        @httpQuery("uid")
+        uid: String
+    }
+
+    output := {
+        /// Always `star_cloudprnt_server_setting`.
+        @required
+        title: String
+
+        /// The format's version, `1.0.0`.
+        @required
+        version: String
+
+        /// `HTTP` and `MQTT`. With both, the printer uses MQTT.
+        @required
+        serverSupportProtocol: Protocols
+
+        @required
+        settingForMQTT: SettingForMqtt
+    }
+
+    errors: [
+        NoServerSetting
+    ]
+}
+
+list Protocols {
+    member: String
+}
+
+structure SettingForMqtt {
+    /// `true`: MQTT only tells the printer to poll; jobs still go over HTTP.
+    @required
+    useTriggerPOST: Boolean
+
+    /// How often the printer polls anyway, in seconds (0 to 7200; 0 never).
+    @range(min: 0, max: 7200)
+    pollingTimeSec: Integer
+
+    @required
+    mqttConnectionSetting: MqttConnectionSetting
+}
+
+structure MqttConnectionSetting {
+    @required
+    @length(max: 511)
+    hostName: String
+
+    @required
+    @range(min: 1, max: 65535)
+    portNumber: Integer
+
+    useTls: Boolean
+
+    /// 30 to 1200 seconds; the printer's default is 60.
+    @range(min: 30, max: 1200)
+    keepAliveSec: Integer
+
+    /// The printer subscribes to this prefix followed by `/#`.
+    deviceSubscribeTopicName: String
+
+    /// The printer publishes to this prefix followed by `/{method}`.
+    devicePublishTopicName: String
+
+    authenticationSetting: MqttAuthenticationSetting
+
+    tlsSetting: MqttTlsSetting
+}
+
+/// The printer replaces `{USERNAME}` and `{PASSWORD}` with its CloudPRNT credentials.
+structure MqttAuthenticationSetting {
+    @length(max: 255)
+    clientId: String
+
+    @length(max: 511)
+    username: String
+
+    @length(max: 511)
+    password: String
+}
+
+structure MqttTlsSetting {
+    @length(max: 5)
+    alpn: AlpnList
+}
+
+list AlpnList {
+    member: String
+}
+
+/// The server has no MQTT broker; the printer should use CloudPRNT over HTTP only.
+@error("client")
+@httpError(404)
+structure NoServerSetting {
+    @required
+    message: String
 }
 
 /// A MAC address, such as `00:11:62:12:34:56`.

@@ -6,6 +6,12 @@ plugins {
 
 dependencies {
     implementation(project(":common"))
+    // Publishes MQTT triggers. The JDK's HTTP client, as in common.
+    implementation(libs.aws.sdk.iotdataplane) {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "apache-client")
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+    }
 
     testImplementation(testFixtures(project(":common")))
     testImplementation(libs.mockito.core)

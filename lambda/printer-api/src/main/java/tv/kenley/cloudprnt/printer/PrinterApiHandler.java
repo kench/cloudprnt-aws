@@ -6,6 +6,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import java.time.Clock;
 import tv.kenley.cloudprnt.common.LambdaEvents;
+import tv.kenley.cloudprnt.common.Mqtt;
 import tv.kenley.cloudprnt.common.Printers;
 import tv.kenley.cloudprnt.common.Settings;
 
@@ -38,6 +39,11 @@ public final class PrinterApiHandler
     CloudPrntService service =
         new CloudPrntService(
             printers, settings.jobs(db), settings.contents(Settings.s3()), Clock.systemUTC());
-    return new PrinterApi(printers, service, System.out::println, System.err::println);
+    return new PrinterApi(
+        printers,
+        service,
+        new ServerSettings(Mqtt.from(System.getenv())),
+        System.out::println,
+        System.err::println);
   }
 }

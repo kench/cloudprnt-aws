@@ -163,6 +163,9 @@ final class DynamoJobsTest {
         r.updateExpression());
     assertEquals("attribute_exists(jobId) AND #state IN (:from1)", r.conditionExpression());
     assertEquals(
+        Map.of("#state", "state", "#result", "result", "#queue", "queue"),
+        r.expressionAttributeNames());
+    assertEquals(
         Long.toString(NOW.plus(Jobs.RETENTION).getEpochSecond()),
         r.expressionAttributeValues().get(":expires").n());
   }
@@ -180,6 +183,10 @@ final class DynamoJobsTest {
     assertEquals(
         "SET #state = :to, updatedAt = :now, #queue = :mac ADD attempts :one",
         request.getValue().updateExpression());
+    // DynamoDB rejects names the expressions do not use.
+    assertEquals(
+        Map.of("#state", "state", "#queue", "queue"),
+        request.getValue().expressionAttributeNames());
   }
 
   @Test

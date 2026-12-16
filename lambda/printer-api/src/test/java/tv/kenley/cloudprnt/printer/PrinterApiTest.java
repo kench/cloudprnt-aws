@@ -417,4 +417,126 @@ final class PrinterApiTest {
     assertNull(CloudPrntService.decode(null));
     assertEquals(Duration.ofHours(1), CloudPrntService.INFO_RETRY);
   }
+
+  private HttpResponse serverSetting(PrinterApi target, Map<String, String> headers) {
+    Map<String, String> all = new HashMap<>(headers);
+    all.put("authorization", auth(MAC, PASSWORD));
+    return target.handle(
+        new HttpRequest(
+            "GET",
+            PrinterApi.SETTING_PATH,
+            Map.of("mac", MAC, "replaced_path", "cloudprnt"),
+            all,
+            new byte[0],
+            "192.0.2.1",
+            "req-1",
+            null));
+  }
+
+  private PrinterApi withBroker() {
+    return new PrinterApi(
+        printers,
+        new CloudPrntService(printers, jobs, contents, clock),
+        new ServerSettings(
+            java.util.Optional.of(
+                new tv.kenley.cloudprnt.common.Mqtt(
+                    "abc123-ats.iot.us-west-2.amazonaws.com", "CloudPrnt"))),
+        log::add,
+        errors::add);
+  }
+
+  @Test
+  void serverSettingPutsThePrinterInTriggerPostMode() {
+    HttpResponse response =
+        serverSetting(
+            withBroker(),
+            Map.of(
+                "x-star-support-protocols",
+                "HTTP,MQTT",
+                "user-agent",
+                "CloudPRNT/3.1 TSP100IV/2.2"));
+
+    assertEquals(200, response.status());
+    assertEquals(
+        "{\"title\":\"star_cloudprnt_server_setting\",\"version\":\"1.0.0\","
+            + "\"serverSupportProtocol\":[\"HTTP\",\"MQTT\"],"
+            + "\"settingForMQTT\":{\"useTriggerPOST\":true,"
+            + "\"mqttConnectionSetting\":{\"hostName\":\"abc123-ats.iot.us-west-2.amazonaws.com\","
+            + "\"portNumber\":443,\"useTls\":true,"
+            + "\"deviceSubscribeTopicName\":\"star/cloudprnt/to-device/001162123456\","
+            + "\"devicePublishTopicName\":\"star/cloudprnt/to-server/001162123456\","
+            + "\"authenticationSetting\":{\"clientId\":\"001162123456\","
+            + "\"username\":\"001162123456?x-amz-customauthorizer-name=CloudPrnt\","
+            + "\"password\":\"{PASSWORD}\"},"
+            + "\"tlsSetting\":{\"alpn\":[\"mqtt\"]}},\"pollingTimeSec\":60}}",
+        text(response));
+    assertTrue(log.getLast().contains("\"operation\":\"GetServerSetting\""));
+    assertTrue(log.getLast().contains("\"supportProtocols\":\"HTTP,MQTT\""));
+    assertTrue(log.getLast().contains("\"userAgent\":\"CloudPRNT/3.1 TSP100IV/2.2\""));
+    assertTrue(log.getLast().contains("\"result\":\"mqtt\""));
+  }
+
+  @Test
+  void withoutAuthorizerNameTheUserNameIsTheMac() {
+    ServerSettings settings =
+        new ServerSettings(
+            java.util.Optional.of(new tv.kenley.cloudprnt.common.Mqtt("h.example", null)));
+    assertEquals(
+        "001162123456",
+        settings
+            .forPrinter(MAC)
+            .getSettingForMQTT()
+            .getMqttConnectionSetting()
+            .getAuthenticationSetting()
+            .getUsername());
+  }
+
+  @Test
+  void withoutBrokerServerSettingIs404() {
+    HttpResponse response = serverSetting(api, Map.of());
+
+    assertEquals(404, response.status());
+    assertEquals("NoServerSetting", response.headers().get("X-Amzn-Errortype"));
+  }
+
+  @Test
+  void serverSettingNeedsTheCredentialsOfThatPrinter() {
+    HttpResponse none =
+        withBroker()
+            .handle(
+                new HttpRequest(
+                    "GET",
+                    PrinterApi.SETTING_PATH,
+                    Map.of("mac", MAC),
+                    Map.of(),
+                    new byte[0],
+                    "ip",
+                    "r",
+                    null));
+    assertEquals(401, none.status());
+    assertEquals("Basic realm=\"CloudPRNT\"", none.headers().get("WWW-Authenticate"));
+
+    HttpResponse other =
+        withBroker()
+            .handle(
+                new HttpRequest(
+                    "GET",
+                    PrinterApi.SETTING_PATH,
+                    Map.of("mac", "00:11:62:00:00:00"),
+                    Map.of("authorization", auth(MAC, PASSWORD)),
+                    new byte[0],
+                    "ip",
+                    "r",
+                    null));
+    assertEquals(401, other.status());
+  }
+
+  @Test
+  void serverSettingIsOnlyGet() {
+    HttpResponse post =
+        api.handle(
+            new HttpRequest(
+                "POST", PrinterApi.SETTING_PATH, Map.of(), Map.of(), new byte[0], "ip", "r", null));
+    assertEquals(404, post.status());
+  }
 }

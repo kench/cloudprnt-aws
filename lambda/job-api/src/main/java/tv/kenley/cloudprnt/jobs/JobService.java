@@ -39,8 +39,20 @@ final class JobService {
   private final Contents contents;
   private final Clock clock;
   private final SecureRandom random;
+  private final Triggers triggers;
 
   JobService(Printers printers, Jobs jobs, Contents contents, Clock clock, SecureRandom random) {
+    this(printers, jobs, contents, clock, random, Triggers.NONE);
+  }
+
+  JobService(
+      Printers printers,
+      Jobs jobs,
+      Contents contents,
+      Clock clock,
+      SecureRandom random,
+      Triggers triggers) {
+    this.triggers = triggers;
     this.printers = printers;
     this.jobs = jobs;
     this.contents = contents;
@@ -104,6 +116,7 @@ final class JobService {
     // The content first: a job the printer can see must have its content.
     contents.put(job.contentKey(), mediaType, bytes);
     jobs.create(job);
+    triggers.requestPost(printer.mac());
     return summary(job);
   }
 

@@ -4,9 +4,14 @@ import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.RequestHandler;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
+import java.net.URI;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.util.Optional;
+import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
+import software.amazon.awssdk.services.iotdataplane.IotDataPlaneClient;
 import tv.kenley.cloudprnt.common.LambdaEvents;
+import tv.kenley.cloudprnt.common.Mqtt;
 import tv.kenley.cloudprnt.common.Settings;
 
 /**
@@ -40,7 +45,20 @@ public final class JobApiHandler
             settings.jobs(db),
             settings.contents(Settings.s3()),
             Clock.systemUTC(),
-            new SecureRandom());
+            new SecureRandom(),
+            triggers(Mqtt.from(System.getenv())));
     return new JobApi(service, System.out::println, System.err::println);
+  }
+
+  /** Triggers through the broker, if there is one. */
+  static Triggers triggers(Optional<Mqtt> mqtt) {
+    return mqtt.<Triggers>map(broker ->
+            new IotTriggers(
+                IotDataPlaneClient.builder()
+                    .endpointOverride(URI.create("https://" + broker.host()))
+                    .httpClient(UrlConnectionHttpClient.create())
+                    .build(),
+                System.err::println))
+        .orElse(Triggers.NONE);
   }
 }

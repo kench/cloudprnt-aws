@@ -37,10 +37,16 @@ final class JobApiTest {
   private final InMemoryContents contents = new InMemoryContents();
   private final List<String> log = new ArrayList<>();
   private final List<String> errors = new ArrayList<>();
+  private final List<String> triggered = new ArrayList<>();
   private final JobApi api =
       new JobApi(
           new JobService(
-              printers, jobs, contents, Clock.fixed(NOW, ZoneOffset.UTC), new SecureRandom()),
+              printers,
+              jobs,
+              contents,
+              Clock.fixed(NOW, ZoneOffset.UTC),
+              new SecureRandom(),
+              triggered::add),
           log::add,
           errors::add);
 
@@ -178,6 +184,7 @@ final class JobApiTest {
             + "\"updatedAt\":\"2026-11-25T09:00:00Z\",\"attempts\":0}",
         text(call("GET", "/v1/printers/" + MAC_PATH + "/jobs/" + jobId)));
     assertTrue(log.getLast().contains("\"jobId\":\"" + jobId + "\""));
+    assertEquals(List.of(MAC), triggered);
   }
 
   @Test
@@ -191,6 +198,7 @@ final class JobApiTest {
 
     assertEquals(404, response.status());
     assertEquals("PrinterNotFound", response.headers().get("X-Amzn-Errortype"));
+    assertTrue(triggered.isEmpty());
   }
 
   @Test
